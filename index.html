@@ -1063,30 +1063,56 @@
   }
 
   /* ---------------- baixar escala ---------------- */
+  function dispararDownloadNavegador(filename, blob){
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = filename; a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+  }
+
   function baixarEscalaCsv(){
-    if(!window.claude || !window.claude.use){ showToast('Download não disponível aqui.', 'erro'); return; }
-    window.claude.use('downloads').then(function(downloads){
-      if(!downloads){ showToast('Download não disponível para você neste link.', 'erro'); return; }
-      var linhas = [['Data','Pessoa','Função','Turno','Status','Início','Fim','Nota']];
-      var entradas = Object.keys(escalaMap).map(function(k){
-        var idx = k.lastIndexOf('|');
-        return { personId:k.slice(0,idx), date:k.slice(idx+1), info:escalaMap[k] };
-      }).sort(function(a,b){ return a.date.localeCompare(b.date) || a.personId.localeCompare(b.personId); });
-      entradas.forEach(function(e){
-        var p = pessoaById(e.personId); if(!p) return;
-        linhas.push([e.date, p.nome, p.funcao, p.turno==='manha'?'Manhã':'Tarde', STATUS_LABEL[e.info.status]||e.info.status, e.info.inicio||'', e.info.fim||'', e.info.nota||'']);
-      });
-      if(linhas.length===1){ showToast('Ainda não há escala registrada para baixar.', 'erro'); return; }
-      var csv = linhas.map(function(l){
-        return l.map(function(v){ var s=String(v==null?'':v).replace(/"/g,'""'); return /[",\n;]/.test(s) ? ('"'+s+'"') : s; }).join(';');
-      }).join('\r\n');
-      var blob = new Blob(['﻿'+csv], { type:'text/csv;charset=utf-8' });
-      downloads.save({ filename:'escala-manacafarma.csv', data:blob }).then(function(){
-        showToast('Download iniciado.');
-      }).catch(function(){
-        showToast('Não foi possível baixar agora.', 'erro');
+    var datasSet = {};
+    Object.keys(escalaMap).forEach(function(k){ datasSet[k.slice(k.lastIndexOf('|')+1)] = true; });
+    var hoje = toMidnight(new Date());
+    for(var i=-30;i<=60;i++){ datasSet[isoDate(addDays(hoje,i))] = true; }
+    var datas = Object.keys(datasSet).sort();
+    var pessoasOrdenadas = pessoas.slice().sort(function(a,b){ return a.nome.localeCompare(b.nome); });
+
+    var linhas = [['Data','Pessoa','Função','Turno','Status','Início','Fim','Nota']];
+    datas.forEach(function(ds){
+      pessoasOrdenadas.forEach(function(p){
+        var info = statusFor(p.id, ds);
+        if(!info) return;
+        linhas.push([ds, p.nome, p.funcao, p.turno==='manha'?'Manhã':'Tarde', STATUS_LABEL[info.status]||info.status, info.inicio||'', info.fim||'', info.nota||'']);
       });
     });
+    if(linhas.length===1){ showToast('Ainda não há escala para baixar.', 'erro'); return; }
+    var csv = linhas.map(function(l){
+      return l.map(function(v){ var s=String(v==null?'':v).replace(/"/g,'""'); return /[",\n;]/.test(s) ? ('"'+s+'"') : s; }).join(';');
+    }).join('\r\n');
+    var blob = new Blob(['﻿'+csv], { type:'text/csv;charset=utf-8' });
+
+    if(window.claude && window.claude.use){
+      window.claude.use('downloads').then(function(downloads){
+        if(downloads){
+          downloads.save({ filename:'escala-manacafarma.csv', data:blob }).then(function(){
+            showToast('Download iniciado.');
+          }).catch(function(){ showToast('Não foi possível baixar agora.', 'erro'); });
+        } else {
+          dispararDownloadNavegador('escala-manacafarma.csv', blob);
+          showToast('Download iniciado.');
+        }
+      }).catch(function(){
+        dispararDownloadNavegador('escala-manacafarma.csv', blob);
+        showToast('Download iniciado.');
+      });
+    } else {
+      dispararDownloadNavegador('escala-manacafarma.csv', blob);
+      showToast('Download iniciado.');
+    }
   }
 
   /* ---------------- ESCALA ---------------- */
