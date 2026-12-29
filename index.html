@@ -1714,6 +1714,12 @@
     renderByView(v);
   }
 
+  var reRenderTimer = null;
+  function scheduleReRender(){
+    if(reRenderTimer) return;
+    reRenderTimer = setTimeout(function(){ reRenderTimer = null; reRenderActive(); }, 150);
+  }
+
   var seedingPessoas = false;
   function seedPessoasPadrao(){
     if(seedingPessoas || !dbRef) return;
@@ -1729,21 +1735,21 @@
       dbRef = db;
       if(!dbRef) return;
       subscribe("pessoas", function(rows){
-        if(rows.length===0){ pessoas = DEFAULT_PESSOAS.slice(); reRenderActive(); seedPessoasPadrao(); }
-        else { pessoas = rows; reRenderActive(); }
+        if(rows.length===0){ pessoas = DEFAULT_PESSOAS.slice(); scheduleReRender(); seedPessoasPadrao(); }
+        else { pessoas = rows; scheduleReRender(); }
       });
       subscribe("escala", function(rows){
         escalaMap = {};
         rows.forEach(function(r){ escalaMap[r.personId+"|"+r.date] = { status:r.status, nota:r.nota, inicio:r.inicio, fim:r.fim, anexoId:r.anexoId, anexoUrl:r.anexoUrl, anexoTipo:r.anexoTipo }; });
         recomputeEscalaDots();
-        reRenderActive();
+        scheduleReRender();
       });
       subscribe("avisos", function(rows){ avisos = rows.slice(0,20); renderAvisosList(); }, "criadoEm");
-      subscribe("fiado_clientes", function(rows){ fiadoClientes = rows; reRenderActive(); });
-      subscribe("fiado_lancamentos", function(rows){ fiadoLancamentos = rows; reRenderActive(); });
-      subscribe("fornecedores", function(rows){ fornecedores = rows; reRenderActive(); });
-      subscribe("pontos", function(rows){ pontos = rows; reRenderActive(); });
-      subscribe("fornecedor_anexos", function(rows){ fornecedorAnexos = rows; reRenderActive(); });
+      subscribe("fiado_clientes", function(rows){ fiadoClientes = rows; scheduleReRender(); });
+      subscribe("fiado_lancamentos", function(rows){ fiadoLancamentos = rows; scheduleReRender(); });
+      subscribe("fornecedores", function(rows){ fornecedores = rows; scheduleReRender(); });
+      subscribe("pontos", function(rows){ pontos = rows; scheduleReRender(); });
+      subscribe("fornecedor_anexos", function(rows){ fornecedorAnexos = rows; scheduleReRender(); });
     }).catch(function(){});
     window.claude.use("assets").then(function(a){ assetsRef = a; }).catch(function(){});
   }
