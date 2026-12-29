@@ -61,6 +61,20 @@
 
   .phone{ max-width:480px; margin:0 auto; height:100dvh; background:var(--bg); position:relative; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 0 60px var(--shadow); }
 
+  @media (min-width:860px){
+    body{ padding:36px 20px; display:flex; align-items:center; justify-content:center; min-height:100vh; }
+    .phone{ max-width:1100px; width:100%; height:min(860px, 90vh); margin:0; border-radius:22px; box-shadow:0 30px 70px var(--shadow); }
+    .content{ padding-left:40px; padding-right:40px; }
+    .stat-row{ grid-template-columns:repeat(4,1fr); }
+    .stat-row.cols2{ grid-template-columns:repeat(4,1fr); }
+    .pick-grid{ grid-template-columns:repeat(4,1fr); }
+    .people-grid, .month-grid{ font-size:inherit; }
+    .floorplan{ min-height:420px; }
+    .shift-stack{ flex-direction:row; }
+    .shift-stack .shift-card{ flex:1; }
+    .bottomnav{ padding-left:40px; padding-right:40px; max-width:560px; left:50%; transform:translateX(-50%); right:auto; width:100%; border-radius:999px 999px 0 0; }
+  }
+
   .topbar{ display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 18px; flex:none; position:relative; z-index:20; background:var(--blur-bg); backdrop-filter:saturate(180%) blur(20px); -webkit-backdrop-filter:saturate(180%) blur(20px); border-bottom:0.5px solid var(--separator); }
   .topbar .mark{ width:26px; height:26px; border-radius:8px; background:var(--brand); color:#fff; display:flex; align-items:center; justify-content:center; }
   .topbar .word{ font-weight:600; font-size:15px; letter-spacing:-0.01em; }
@@ -122,7 +136,8 @@
   .daychip .dot{ width:5px; height:5px; border-radius:50%; background:var(--brand); opacity:0; }
   .daychip.filled .dot{ opacity:1; }
 
-  .shift-card{ background:var(--surface); border-radius:var(--r-lg); overflow:hidden; box-shadow:0 6px 18px var(--shadow); }
+  .shift-stack{ display:flex; flex-direction:column; gap:18px; }
+  .shift-card{ background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden; box-shadow:0 6px 18px var(--shadow); }
   .shift-card .shift-head{ display:flex; align-items:center; gap:10px; padding:12px 16px; font-weight:700; font-size:14.5px; }
   .shift-card .shift-head{ background:var(--surface); color:var(--ink); border-bottom:0.5px solid var(--separator); }
   .shift-card .shift-head .ic{ width:26px; height:26px; border-radius:8px; background:var(--surface-2); display:flex; align-items:center; justify-content:center; flex:none; color:var(--ink-soft); }
@@ -543,8 +558,10 @@
       }).join('');
     }
     return (
-      '<div class="shift-card manha"><div class="shift-head"><span class="ic">' + I.sun + '</span><span>Manhã</span></div>' + listFor('manha') + '</div>' +
-      '<div class="shift-card tarde"><div class="shift-head"><span class="ic">' + I.moon + '</span><span>Tarde</span></div>' + listFor('tarde') + '</div>'
+      '<div class="shift-stack">' +
+        '<div class="shift-card manha"><div class="shift-head"><span class="ic">' + I.sun + '</span><span>Manhã</span></div>' + listFor('manha') + '</div>' +
+        '<div class="shift-card tarde"><div class="shift-head"><span class="ic">' + I.moon + '</span><span>Tarde</span></div>' + listFor('tarde') + '</div>' +
+      '</div>'
     );
   }
 
