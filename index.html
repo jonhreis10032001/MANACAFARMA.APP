@@ -346,7 +346,10 @@
     sun:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
     moon:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.3 6.3 0 0 0 10.5 10.5Z"/></svg>',
     cube:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 7.5v9L12 21l9-4.5v-9Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg>',
-    reset:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6"/><path d="M4.5 13a8 8 0 1 0 2-8.3L4 10"/></svg>'
+    reset:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6"/><path d="M4.5 13a8 8 0 1 0 2-8.3L4 10"/></svg>',
+    layers:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></svg>',
+    wand:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20 16 8"/><path d="M14 6l1.5-1.5M19 11l1.5-1.5M14 2v2M19 7h2M9 3v2M9 3h-2"/></svg>',
+    download:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 18v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>'
   };
 
   var HOURS = { manha:{ normal:"07h às 15h", domingo:"07h às 17h" }, tarde:{ normal:"15h às 23h", domingo:"13h às 23h" } };
@@ -651,6 +654,265 @@
       .catch(function(){ markReadOnly("Modo somente leitura: peça para quem administra o manacafarma fazer essa alteração."); });
   }
 
+  function chunkArray(arr, size){
+    var out = [];
+    for(var i=0; i<arr.length; i+=size) out.push(arr.slice(i, i+size));
+    return out;
+  }
+
+  function aplicarAcoesEscala(acoes, onDone){
+    if(!dbRef || writeDisabled){ markReadOnly("Modo somente leitura: peça para quem administra o manacafarma fazer essa alteração."); return; }
+    if(acoes.length===0){ showToast("Nada para aplicar.", "erro"); return; }
+    if(acoes.length>1000){ showToast("Período/equipe grande demais (máx. 1000 por vez). Reduza e tente de novo.", "erro"); return; }
+    var total = acoes.length, done = 0;
+    var chunks = chunkArray(acoes, 8);
+    function run(i){
+      if(i>=chunks.length){
+        showToast("Escala criada: " + done + " registro(s).");
+        if(onDone) onDone();
+        return;
+      }
+      Promise.all(chunks[i].map(function(a){
+        return dbRef.doc("escala/" + a.personId + "_" + a.date).set({
+          personId:a.personId, date:a.date, status:a.status, nota:a.nota||"", inicio:a.inicio||"", fim:a.fim||"",
+          anexoId:"", anexoUrl:"", anexoTipo:"", atualizadoEm:new Date().toISOString()
+        }).then(function(){ done++; }).catch(function(){});
+      })).then(function(){
+        showToast("Criando escala… " + done + "/" + total);
+        run(i+1);
+      });
+    }
+    showToast("Criando escala… 0/" + total);
+    run(0);
+  }
+
+  /* ---------------- criar escala em lote ---------------- */
+  function openEscalaLoteSheet(){
+    var hoje = isoDate(new Date());
+    var pessoasHtml = pessoas.map(function(p){
+      return '<label style="display:flex;align-items:center;gap:8px;padding:7px 0;font-size:13.5px;">' +
+        '<input type="checkbox" class="lote-pessoa" value="' + esc(p.id) + '" checked> ' + esc(p.nome) +
+        ' <span class="muted-note" style="padding:0">· ' + esc(p.funcao) + '</span>' +
+      '</label>';
+    }).join('');
+    openSheet("Criar escala em lote",
+      '<div class="muted-note">Escolha quem, o status, o período e os dias da semana. Isso substitui o status já definido nesses dias.</div>' +
+      '<div class="field"><label>Status a aplicar</label><div class="seg" id="lote-status">' +
+        '<button type="button" data-v="T" class="sel T">Trabalha</button>' +
+        '<button type="button" data-v="D" class="">Domingo 10h</button>' +
+        '<button type="button" data-v="F" class="">Folga</button>' +
+        '<button type="button" data-v="A" class="">Falta</button>' +
+      '</div></div>' +
+      '<div class="hours-row" id="lote-horas">' +
+        '<div class="field"><label>Início (opcional)</label><input type="time" id="lote-inicio"></div>' +
+        '<div class="field"><label>Fim (opcional)</label><input type="time" id="lote-fim"></div>' +
+      '</div>' +
+      '<div class="muted-note" style="padding:0">Em branco usa o horário padrão do turno de cada pessoa.</div>' +
+      '<div class="field"><label>Período</label><div class="seg" id="lote-escopo">' +
+        '<button type="button" data-v="dia" class="">Dia</button>' +
+        '<button type="button" data-v="semana" class="sel">Semana</button>' +
+        '<button type="button" data-v="mes" class="">Mês</button>' +
+        '<button type="button" data-v="ano" class="">Ano</button>' +
+      '</div></div>' +
+      '<div class="field"><label>A partir de</label><input type="date" id="lote-data" value="' + hoje + '"></div>' +
+      '<div class="field"><label>Dias da semana incluídos</label><div class="chip-strip" id="lote-dias" style="overflow:visible;flex-wrap:wrap">' +
+        DIAS_ABREV.map(function(d,i){ return '<button type="button" class="chip" data-i="' + i + '" aria-pressed="' + (i<5?'true':'false') + '">' + d + '</button>'; }).join('') +
+      '</div></div>' +
+      '<div class="field"><label>Nota (opcional)</label><input type="text" id="lote-nota" maxlength="140"></div>' +
+      '<div class="section-title" style="margin:0">Quem</div>' +
+      '<div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--r-md);padding:4px 12px">' +
+        '<label style="display:flex;align-items:center;gap:8px;padding:7px 0;font-weight:700;font-size:13px"><input type="checkbox" id="lote-todos" checked> Todos</label>' +
+        pessoasHtml +
+      '</div>' +
+      '<div class="muted-note" id="lote-preview" style="padding:0"></div>' +
+      '<button class="btn block" id="lote-gerar" type="button">Gerar escala</button>'
+    );
+
+    var statusEl = document.getElementById('lote-status');
+    var escopoEl = document.getElementById('lote-escopo');
+    var diasEl = document.getElementById('lote-dias');
+    var todosEl = document.getElementById('lote-todos');
+    var pessoaChecks = document.querySelectorAll('.lote-pessoa');
+    var chosenStatus = 'T', chosenEscopo = 'semana';
+    var diasAtivos = [true,true,true,true,true,false,false];
+
+    function toggleHorasVis(){ document.getElementById('lote-horas').style.display = (chosenStatus==='F'||chosenStatus==='A') ? 'none' : 'flex'; }
+    function getSelectedPersonIds(){ return Array.prototype.filter.call(pessoaChecks, function(cb){ return cb.checked; }).map(function(cb){ return cb.value; }); }
+    function computeDates(){
+      var refStr = document.getElementById('lote-data').value || hoje;
+      var ref = fromIso(refStr);
+      var start, end;
+      if(chosenEscopo==='dia'){ start=toMidnight(ref); end=toMidnight(ref); }
+      else if(chosenEscopo==='semana'){ start=mondayOf(ref); end=addDays(start,6); }
+      else if(chosenEscopo==='mes'){ start=new Date(ref.getFullYear(),ref.getMonth(),1); end=new Date(ref.getFullYear(),ref.getMonth()+1,0); }
+      else { start=new Date(ref.getFullYear(),0,1); end=new Date(ref.getFullYear(),11,31); }
+      var out = [];
+      var cur = start;
+      while(cur<=end){ if(diasAtivos[dayIndexOf(cur)]) out.push(isoDate(cur)); cur = addDays(cur,1); }
+      return out;
+    }
+    function updatePreview(){
+      var n = getSelectedPersonIds().length, d = computeDates().length;
+      document.getElementById('lote-preview').textContent = n + ' pessoa(s) × ' + d + ' dia(s) = ' + (n*d) + ' registro(s).';
+    }
+
+    toggleHorasVis(); updatePreview();
+
+    statusEl.querySelectorAll('button').forEach(function(b){
+      b.addEventListener('click', function(){
+        chosenStatus = b.getAttribute('data-v');
+        statusEl.querySelectorAll('button').forEach(function(x){ x.className = x===b ? ('sel '+chosenStatus) : ''; });
+        toggleHorasVis(); updatePreview();
+      });
+    });
+    escopoEl.querySelectorAll('button').forEach(function(b){
+      b.addEventListener('click', function(){
+        chosenEscopo = b.getAttribute('data-v');
+        escopoEl.querySelectorAll('button').forEach(function(x){ x.className = x===b ? 'sel' : ''; });
+        updatePreview();
+      });
+    });
+    diasEl.querySelectorAll('.chip').forEach(function(c){
+      c.addEventListener('click', function(){
+        var i = parseInt(c.getAttribute('data-i'), 10);
+        diasAtivos[i] = !diasAtivos[i];
+        c.setAttribute('aria-pressed', diasAtivos[i] ? 'true' : 'false');
+        updatePreview();
+      });
+    });
+    document.getElementById('lote-data').addEventListener('input', updatePreview);
+    todosEl.addEventListener('change', function(){
+      Array.prototype.forEach.call(pessoaChecks, function(cb){ cb.checked = todosEl.checked; });
+      updatePreview();
+    });
+    Array.prototype.forEach.call(pessoaChecks, function(cb){
+      cb.addEventListener('change', function(){
+        if(!cb.checked){ todosEl.checked = false; }
+        else if(Array.prototype.every.call(pessoaChecks, function(x){ return x.checked; })){ todosEl.checked = true; }
+        updatePreview();
+      });
+    });
+
+    var gerarBtn = document.getElementById('lote-gerar');
+    gerarBtn.addEventListener('click', function(){
+      confirmTap(gerarBtn, function(){
+        var ids = getSelectedPersonIds();
+        var dates = computeDates();
+        if(ids.length===0 || dates.length===0){ showToast('Escolha pelo menos uma pessoa e um período.', 'erro'); return; }
+        var inicioCustom = document.getElementById('lote-inicio').value;
+        var fimCustom = document.getElementById('lote-fim').value;
+        var nota = document.getElementById('lote-nota').value.trim();
+        var acoes = [];
+        ids.forEach(function(pid){
+          var p = pessoaById(pid); if(!p) return;
+          var horasPadrao = (chosenStatus==='F'||chosenStatus==='A') ? { inicio:'', fim:'' } : defaultHoras(p.turno, chosenStatus);
+          dates.forEach(function(ds){
+            acoes.push({ personId:pid, date:ds, status:chosenStatus, inicio: inicioCustom||horasPadrao.inicio, fim: fimCustom||horasPadrao.fim, nota:nota });
+          });
+        });
+        aplicarAcoesEscala(acoes, function(){ renderEscala(); });
+      }, 'Toque de novo para confirmar');
+    });
+  }
+
+  /* ---------------- assistente de escala (IA) ---------------- */
+  function openAssistenteSheet(){
+    openSheet("Assistente de escala",
+      '<div class="muted-note">Escreva o que precisa mudar (ex: "Victoria trabalha domingo que vem das 7h às 17h") ou anexe foto de uma anotação.</div>' +
+      '<div class="field"><textarea id="ia-texto" rows="3" placeholder="Escreva aqui..." style="resize:vertical;border:2px solid var(--border);border-radius:var(--r-md);padding:11px 13px;font-size:15px;background:var(--surface-2);color:var(--ink);width:100%;font-family:inherit"></textarea></div>' +
+      '<input type="file" id="ia-foto-input" accept="image/*" capture="environment" style="display:none">' +
+      '<button type="button" class="upload-btn" id="ia-foto-btn">' + I.camera + '<span>Anexar foto da anotação</span></button>' +
+      '<div id="ia-foto-preview" class="muted-note" style="padding:0"></div>' +
+      '<button class="btn block" id="ia-enviar" type="button">Interpretar</button>' +
+      '<div class="muted-note" id="ia-msg"></div>' +
+      '<div id="ia-resultado"></div>'
+    );
+    var fotoFile = null;
+    document.getElementById('ia-foto-btn').onclick = function(){ document.getElementById('ia-foto-input').click(); };
+    document.getElementById('ia-foto-input').onchange = function(e){
+      fotoFile = e.target.files && e.target.files[0];
+      document.getElementById('ia-foto-preview').textContent = fotoFile ? ('Foto anexada: ' + fotoFile.name) : '';
+    };
+    document.getElementById('ia-enviar').onclick = function(){
+      var texto = document.getElementById('ia-texto').value.trim();
+      if(!texto && !fotoFile){ showToast('Escreva algo ou anexe uma foto.', 'erro'); return; }
+      if(!window.claude || !window.claude.use){ showToast('Assistente não disponível aqui.', 'erro'); return; }
+      document.getElementById('ia-msg').textContent = 'Pensando...';
+      document.getElementById('ia-resultado').innerHTML = '';
+      window.claude.use('sample').then(function(sample){
+        if(!sample){ document.getElementById('ia-msg').textContent = 'Assistente não disponível para você neste link.'; return; }
+        var hojeStr = isoDate(new Date());
+        var listaPessoas = pessoas.map(function(p){ return p.id + ' | ' + p.nome + ' | ' + p.funcao + ' | turno ' + p.turno; }).join('\n');
+        var prompt = 'Você transforma um pedido sobre escala de trabalho de farmácia em ações estruturadas.\n' +
+          'Hoje é ' + hojeStr + ' (' + DIAS[dayIndexOf(new Date())] + ').\n' +
+          'Equipe (id | nome | função | turno):\n' + listaPessoas + '\n\n' +
+          'Pedido do usuário (texto, e/ou foto de anotação anexada):\n' + (texto || '(ver foto anexada)') + '\n\n' +
+          'Responda SOMENTE um array JSON, sem texto fora dele, neste formato:\n' +
+          '[{"personId":"<id exato da lista acima>","date":"AAAA-MM-DD","status":"T|D|F|A","inicio":"HH:MM ou vazio","fim":"HH:MM ou vazio","nota":"curto ou vazio"}]\n' +
+          'status: T=Trabalha, D=Domingo estendido 10h, F=Folga, A=Falta. Resolva datas relativas a partir de hoje. Se não achar a pessoa na lista pelo nome, não inclua essa ação. Se não houver horário citado, deixe inicio/fim vazios.';
+        var opts = fotoFile ? { images:[fotoFile] } : {};
+        return sample.json(prompt, opts);
+      }).then(function(acoesBrutas){
+        if(acoesBrutas==null) return;
+        if(!Array.isArray(acoesBrutas)) throw new Error('formato inesperado');
+        var acoesValidas = acoesBrutas.filter(function(a){
+          return a && pessoaById(a.personId) && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && ['T','D','F','A'].indexOf(a.status)>=0;
+        });
+        document.getElementById('ia-msg').textContent = '';
+        if(acoesValidas.length===0){ document.getElementById('ia-msg').textContent = 'Não entendi nenhuma ação clara. Tenta reescrever ou mandar uma foto mais legível.'; return; }
+        renderAcoesPreview(acoesValidas);
+      }).catch(function(){
+        document.getElementById('ia-msg').textContent = 'Não consegui interpretar agora. Tenta de novo.';
+      });
+    };
+  }
+
+  function renderAcoesPreview(acoes){
+    var linhas = acoes.map(function(a){
+      var p = pessoaById(a.personId);
+      var horas = (a.inicio && a.fim) ? (a.inicio + ' às ' + a.fim) : '';
+      return '<div class="aviso-item"><span><b>' + esc(p.nome) + '</b> · ' + esc(a.date) + (horas?(' · '+esc(horas)):'') + (a.nota?(' · '+esc(a.nota)):'') + '</span>' +
+        '<span class="status-pill ' + a.status + '">' + STATUS_LABEL[a.status] + '</span></div>';
+    }).join('');
+    document.getElementById('ia-resultado').innerHTML =
+      '<div class="section-title" style="margin:6px 0 0">Confirme as mudanças</div>' +
+      '<div class="list-card">' + linhas + '</div>' +
+      '<button class="btn block" id="ia-confirmar" type="button" style="margin-top:12px">Aplicar ' + acoes.length + ' ação(ões)</button>';
+    var confirmBtn = document.getElementById('ia-confirmar');
+    confirmBtn.addEventListener('click', function(){
+      confirmTap(confirmBtn, function(){
+        aplicarAcoesEscala(acoes, function(){ closeSheet(); renderEscala(); });
+      }, 'Toque de novo para confirmar');
+    });
+  }
+
+  /* ---------------- baixar escala ---------------- */
+  function baixarEscalaCsv(){
+    if(!window.claude || !window.claude.use){ showToast('Download não disponível aqui.', 'erro'); return; }
+    window.claude.use('downloads').then(function(downloads){
+      if(!downloads){ showToast('Download não disponível para você neste link.', 'erro'); return; }
+      var linhas = [['Data','Pessoa','Função','Turno','Status','Início','Fim','Nota']];
+      var entradas = Object.keys(escalaMap).map(function(k){
+        var idx = k.lastIndexOf('|');
+        return { personId:k.slice(0,idx), date:k.slice(idx+1), info:escalaMap[k] };
+      }).sort(function(a,b){ return a.date.localeCompare(b.date) || a.personId.localeCompare(b.personId); });
+      entradas.forEach(function(e){
+        var p = pessoaById(e.personId); if(!p) return;
+        linhas.push([e.date, p.nome, p.funcao, p.turno==='manha'?'Manhã':'Tarde', STATUS_LABEL[e.info.status]||e.info.status, e.info.inicio||'', e.info.fim||'', e.info.nota||'']);
+      });
+      if(linhas.length===1){ showToast('Ainda não há escala registrada para baixar.', 'erro'); return; }
+      var csv = linhas.map(function(l){
+        return l.map(function(v){ var s=String(v==null?'':v).replace(/"/g,'""'); return /[",\n;]/.test(s) ? ('"'+s+'"') : s; }).join(';');
+      }).join('\r\n');
+      var blob = new Blob(['﻿'+csv], { type:'text/csv;charset=utf-8' });
+      downloads.save({ filename:'escala-manacafarma.csv', data:blob }).then(function(){
+        showToast('Download iniciado.');
+      }).catch(function(){
+        showToast('Não foi possível baixar agora.', 'erro');
+      });
+    });
+  }
+
   /* ---------------- ESCALA ---------------- */
   var selectedDate = new Date();
   var escalaView = 'dia';
@@ -658,7 +920,12 @@
 
   function renderEscala(){
     document.getElementById('view-escala').innerHTML =
-      '<div class="hero-card"><h1>Escala</h1><button type="button" class="head-add" id="escala-add" aria-label="Adicionar pessoa">' + I.plus + '</button></div>' +
+      '<div class="hero-card"><h1>Escala</h1><div class="headrow">' +
+        '<button type="button" class="head-add" id="escala-assistente" aria-label="Assistente de escala" title="Assistente de escala">' + I.wand + '</button>' +
+        '<button type="button" class="head-add" id="escala-lote" aria-label="Criar escala em lote" title="Criar escala em lote">' + I.layers + '</button>' +
+        '<button type="button" class="head-add" id="escala-baixar" aria-label="Baixar escala" title="Baixar escala">' + I.download + '</button>' +
+        '<button type="button" class="head-add" id="escala-add" aria-label="Adicionar pessoa" title="Adicionar pessoa">' + I.plus + '</button>' +
+      '</div></div>' +
       '<div class="seg" id="escala-seg">' +
         '<button type="button" data-v="dia" class="' + (escalaView==='dia'?'sel':'') + '">Dia</button>' +
         '<button type="button" data-v="mes" class="' + (escalaView==='mes'?'sel':'') + '">Mês</button>' +
@@ -668,6 +935,9 @@
       '<div class="list-card" id="equipe-list"></div>';
 
     document.getElementById('escala-add').onclick = function(){ openPessoaSheet(null); };
+    document.getElementById('escala-lote').onclick = openEscalaLoteSheet;
+    document.getElementById('escala-assistente').onclick = openAssistenteSheet;
+    document.getElementById('escala-baixar').onclick = baixarEscalaCsv;
     document.querySelectorAll('#escala-seg button').forEach(function(b){
       b.addEventListener('click', function(){ escalaView = b.getAttribute('data-v'); renderEscala(); });
     });
