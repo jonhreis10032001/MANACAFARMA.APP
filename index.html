@@ -427,8 +427,94 @@
   function fmtDiaMes(d){ return d.getDate() + " de " + MESES[d.getMonth()]; }
   function cap(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
 
+  /* ---------------- escala padrão (regra do sogro: 9 duplas, domingo revezado 10h) ---------------- */
+  var DEFAULT_PESSOAS = [
+    {id:"d-regis", nome:"Regis", funcao:"Caixa", turno:"manha"},
+    {id:"d-victoria", nome:"Victoria", funcao:"Caixa", turno:"manha"},
+    {id:"d-ludmila", nome:"Ludmila", funcao:"Caixa", turno:"tarde"},
+    {id:"d-beatriz", nome:"Beatriz", funcao:"Caixa", turno:"tarde"},
+    {id:"d-fabia", nome:"Fabia", funcao:"Auxiliar", turno:"manha"},
+    {id:"d-frank", nome:"Frank", funcao:"Auxiliar", turno:"manha"},
+    {id:"d-francineia", nome:"Francineia", funcao:"Balconista", turno:"manha"},
+    {id:"d-liomaria", nome:"Liomaria", funcao:"Balconista", turno:"manha"},
+    {id:"d-gabrielle", nome:"Gabrielle", funcao:"Balconista", turno:"manha"},
+    {id:"d-jeovana", nome:"Jeovana", funcao:"Balconista", turno:"manha"},
+    {id:"d-joao", nome:"João", funcao:"Balconista", turno:"manha"},
+    {id:"d-eliezer", nome:"Eliezer", funcao:"Balconista", turno:"manha"},
+    {id:"d-cristhian", nome:"Cristhian", funcao:"Balconista", turno:"tarde"},
+    {id:"d-witalo", nome:"Witalo", funcao:"Balconista", turno:"tarde"},
+    {id:"d-anapaula", nome:"Ana Paula", funcao:"Balconista", turno:"tarde"},
+    {id:"d-nayara", nome:"Nayara", funcao:"Balconista", turno:"tarde"},
+    {id:"d-kelle", nome:"Kelle", funcao:"Balconista", turno:"tarde"},
+    {id:"d-radson", nome:"Radson", funcao:"Balconista", turno:"tarde"}
+  ];
+  var DUO_PADRAO = [
+    ["Regis","Victoria"], ["Ludmila","Beatriz"], ["Fabia","Frank"],
+    ["Francineia","Liomaria"], ["Gabrielle","Jeovana"], ["João","Eliezer"],
+    ["Cristhian","Witalo"], ["Ana Paula","Nayara"], ["Kelle","Radson"]
+  ];
+  var PADRAO_ANCHOR_MONDAY = mondayOf(new Date(2026,11,14));
+  function normNome(s){ return (s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim(); }
+  function padraoWeekParity(monday){
+    var ms = monday - PADRAO_ANCHOR_MONDAY;
+    var weeks = Math.round(ms/(7*86400000));
+    return (((weeks%2)+2)%2===0) ? "impar" : "par";
+  }
+  function achaDuoDePessoa(pessoa){
+    if(!pessoa) return null;
+    var n = normNome(pessoa.nome);
+    for(var i=0;i<DUO_PADRAO.length;i++){
+      var par = DUO_PADRAO[i];
+      if(n.indexOf(normNome(par[0]))>=0) return { par:par, isP1:true };
+      if(n.indexOf(normNome(par[1]))>=0) return { par:par, isP1:false };
+    }
+    return null;
+  }
+  function statusPadraoFor(personId, dateStr){
+    var pessoa = pessoaById(personId);
+    var duo = achaDuoDePessoa(pessoa);
+    if(!duo) return null;
+    var PATTERN_A = ["T","T","T","T","T","F","F"];
+    var PATTERN_B = ["F","F","T","T","T","T","D"];
+    var d = fromIso(dateStr);
+    var parity = padraoWeekParity(mondayOf(d));
+    var idx = dayIndexOf(d);
+    var pat = ((parity==="impar")===duo.isP1) ? PATTERN_A : PATTERN_B;
+    var status = pat[idx];
+    var horas = (status==="F") ? {inicio:"",fim:""} : defaultHoras(pessoa.turno, status);
+    return { status:status, nota:"", inicio:horas.inicio, fim:horas.fim };
+  }
+  function computeDateRange(escopo, refDateStr){
+    var ref = fromIso(refDateStr);
+    var start, end;
+    if(escopo==="dia"){ start=toMidnight(ref); end=toMidnight(ref); }
+    else if(escopo==="semana"){ start=mondayOf(ref); end=addDays(start,6); }
+    else if(escopo==="mes"){ start=new Date(ref.getFullYear(),ref.getMonth(),1); end=new Date(ref.getFullYear(),ref.getMonth()+1,0); }
+    else { start=new Date(ref.getFullYear(),0,1); end=new Date(ref.getFullYear(),11,31); }
+    var out = []; var cur = start;
+    while(cur<=end){ out.push(isoDate(cur)); cur = addDays(cur,1); }
+    return out;
+  }
+  function gerarAcoesPadrao(datas){
+    var acoes = [];
+    var duplasEncontradas = 0;
+    DUO_PADRAO.forEach(function(par){
+      var p1 = pessoas.filter(function(p){ return normNome(p.nome).indexOf(normNome(par[0]))>=0; })[0];
+      var p2 = pessoas.filter(function(p){ return normNome(p.nome).indexOf(normNome(par[1]))>=0; })[0];
+      if(!p1 || !p2) return;
+      duplasEncontradas++;
+      datas.forEach(function(ds){
+        var a1 = statusPadraoFor(p1.id, ds);
+        var a2 = statusPadraoFor(p2.id, ds);
+        if(a1) acoes.push({ personId:p1.id, date:ds, status:a1.status, inicio:a1.inicio, fim:a1.fim, nota:"" });
+        if(a2) acoes.push({ personId:p2.id, date:ds, status:a2.status, inicio:a2.inicio, fim:a2.fim, nota:"" });
+      });
+    });
+    return { acoes:acoes, duplasEncontradas:duplasEncontradas };
+  }
+
   /* ---------------- state ---------------- */
-  var pessoas = [];               // {id, nome, funcao, turno}
+  var pessoas = DEFAULT_PESSOAS.slice();   // {id, nome, funcao, turno} — padrão até carregar dados reais
   var escalaMap = {};             // personId|date -> {status, nota}
   var escalaDatesWithData = {};   // date -> true
   var escalaDatesWithFalta = {};  // date -> true
@@ -444,7 +530,7 @@
   var writeDisabled = false;
 
   function pessoaById(id){ return pessoas.filter(function(p){ return p.id===id; })[0] || null; }
-  function statusFor(personId, dateStr){ return escalaMap[personId+"|"+dateStr] || null; }
+  function statusFor(personId, dateStr){ return escalaMap[personId+"|"+dateStr] || statusPadraoFor(personId, dateStr); }
   function barRowHtml(label, value, maxValue, colorVar, valueText){
     var pct = Math.max(3, Math.round((value/maxValue)*100));
     return '<div class="bar-row">' +
@@ -842,55 +928,118 @@
     });
   }
 
-  /* ---------------- assistente de escala (IA) ---------------- */
+  /* ---------------- assistente de escala (texto, sem IA) ---------------- */
+  function interpretarTextoEscala(texto){
+    var hoje = toMidnight(new Date());
+    var linhas = texto.split(/\n+/).map(function(s){ return s.trim(); }).filter(Boolean);
+    if(linhas.length<=1) linhas = texto.split(/[.;]+/).map(function(s){ return s.trim(); }).filter(Boolean);
+    var pessoasPorTamanho = pessoas.slice().sort(function(a,b){ return b.nome.length-a.nome.length; });
+    function acharPessoa(low){
+      for(var i=0;i<pessoasPorTamanho.length;i++){
+        var partes = pessoasPorTamanho[i].nome.toLowerCase().split(/\s+/);
+        for(var j=0;j<partes.length;j++){ if(partes[j].length>=3 && low.indexOf(partes[j])>=0) return pessoasPorTamanho[i]; }
+      }
+      return null;
+    }
+    function acharData(low){
+      if(/\bhoje\b/.test(low)) return isoDate(hoje);
+      if(/\bamanh[ãa]\b/.test(low)) return isoDate(addDays(hoje,1));
+      var explicit = low.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
+      if(explicit){
+        var dd=parseInt(explicit[1],10), mm=parseInt(explicit[2],10)-1;
+        var yy = explicit[3] ? (explicit[3].length===2?2000+parseInt(explicit[3],10):parseInt(explicit[3],10)) : hoje.getFullYear();
+        return isoDate(new Date(yy,mm,dd));
+      }
+      var mapIdx = {"segunda":0,"terça":1,"terca":1,"quarta":2,"quinta":3,"sexta":4,"sábado":5,"sabado":5,"domingo":6};
+      for(var k in mapIdx){
+        if(low.indexOf(k)>=0){
+          var diff = (mapIdx[k]-dayIndexOf(hoje)+7)%7;
+          if(diff===0 && /que vem|pr[óo]xim/.test(low)) diff=7;
+          return isoDate(addDays(hoje, diff));
+        }
+      }
+      return null;
+    }
+    function acharStatus(low){
+      if(/\bfalta\b|\bfaltou\b|\bfaltar\b/.test(low)) return 'A';
+      if(/\bfolga\b/.test(low)) return 'F';
+      if(/domingo estendido|dia todo|10\s*h(oras)?\b/.test(low)) return 'D';
+      if(/\btrabalh/.test(low)) return 'T';
+      return null;
+    }
+    function acharHoras(low){
+      var m = low.match(/(?:das\s*)?(\d{1,2})\s*h?\s*(?:às|as|a|-|até)\s*(\d{1,2})\s*h?/);
+      if(!m) return null;
+      return { inicio:('0'+m[1]).slice(-2)+':00', fim:('0'+m[2]).slice(-2)+':00' };
+    }
+    var acoes = [], naoEntendidas = [];
+    linhas.forEach(function(linha){
+      var low = linha.toLowerCase();
+      var pessoa = acharPessoa(low);
+      var data = acharData(low);
+      var status = acharStatus(low);
+      var horas = acharHoras(low);
+      if(!status && horas) status = 'T';
+      if(!pessoa || !data || !status){ naoEntendidas.push(linha); return; }
+      var padrao = (status==='F'||status==='A') ? { inicio:'', fim:'' } : (horas || defaultHoras(pessoa.turno, status));
+      acoes.push({ personId:pessoa.id, date:data, status:status, inicio:padrao.inicio, fim:padrao.fim, nota:'' });
+    });
+    return { acoes:acoes, naoEntendidas:naoEntendidas };
+  }
+
   function openAssistenteSheet(){
-    openSheet("Assistente de escala",
-      '<div class="muted-note">Escreva o que precisa mudar (ex: "Victoria trabalha domingo que vem das 7h às 17h") ou anexe foto de uma anotação.</div>' +
-      '<div class="field"><textarea id="ia-texto" rows="3" placeholder="Escreva aqui..." style="resize:vertical;border:2px solid var(--border);border-radius:var(--r-md);padding:11px 13px;font-size:15px;background:var(--surface-2);color:var(--ink);width:100%;font-family:inherit"></textarea></div>' +
-      '<input type="file" id="ia-foto-input" accept="image/*" capture="environment" style="display:none">' +
-      '<button type="button" class="upload-btn" id="ia-foto-btn">' + I.camera + '<span>Anexar foto da anotação</span></button>' +
-      '<div id="ia-foto-preview" class="muted-note" style="padding:0"></div>' +
-      '<button class="btn block" id="ia-enviar" type="button">Interpretar</button>' +
+    var hoje = isoDate(new Date());
+    openSheet("Gerar escala automática",
+      '<div class="muted-note">Gera a escala completa sozinho, seguindo a regra que seu sogro pediu: cada dupla se reveza (uma semana um trabalha seg–sex, a outra qua–dom com domingo de 10h; na semana seguinte trocam).</div>' +
+      '<div class="field"><label>Período</label><div class="seg" id="padrao-escopo">' +
+        '<button type="button" data-v="dia" class="">Dia</button>' +
+        '<button type="button" data-v="semana" class="sel">Semana</button>' +
+        '<button type="button" data-v="mes" class="">Mês</button>' +
+        '<button type="button" data-v="ano" class="">Ano</button>' +
+      '</div></div>' +
+      '<div class="field"><label>A partir de</label><input type="date" id="padrao-data" value="' + hoje + '"></div>' +
+      '<div class="muted-note" id="padrao-preview" style="padding:0"></div>' +
+      '<button class="btn block" id="padrao-gerar" type="button">Gerar escala automática</button>' +
+      '<div class="section-title" style="margin:14px 0 0">Ou um ajuste rápido escrevendo</div>' +
+      '<div class="field"><textarea id="ia-texto" rows="2" placeholder="Ex: Fabia falta terça / Victoria trabalha domingo que vem das 7h às 17h" style="resize:vertical;border:2px solid var(--border);border-radius:var(--r-md);padding:11px 13px;font-size:15px;background:var(--surface-2);color:var(--ink);width:100%;font-family:inherit"></textarea></div>' +
+      '<button class="btn secondary block" id="ia-enviar" type="button">Interpretar texto</button>' +
       '<div class="muted-note" id="ia-msg"></div>' +
       '<div id="ia-resultado"></div>'
     );
-    var fotoFile = null;
-    document.getElementById('ia-foto-btn').onclick = function(){ document.getElementById('ia-foto-input').click(); };
-    document.getElementById('ia-foto-input').onchange = function(e){
-      fotoFile = e.target.files && e.target.files[0];
-      document.getElementById('ia-foto-preview').textContent = fotoFile ? ('Foto anexada: ' + fotoFile.name) : '';
-    };
+
+    var escopoEl = document.getElementById('padrao-escopo');
+    var chosenEscopo = 'semana';
+    function updatePadraoPreview(){
+      var datas = computeDateRange(chosenEscopo, document.getElementById('padrao-data').value || hoje);
+      document.getElementById('padrao-preview').textContent = 'Isso vai preencher ' + datas.length + ' dia(s) para as 9 duplas (até 18 pessoas).';
+    }
+    escopoEl.querySelectorAll('button').forEach(function(b){
+      b.addEventListener('click', function(){
+        chosenEscopo = b.getAttribute('data-v');
+        escopoEl.querySelectorAll('button').forEach(function(x){ x.className = x===b ? 'sel' : ''; });
+        updatePadraoPreview();
+      });
+    });
+    document.getElementById('padrao-data').addEventListener('input', updatePadraoPreview);
+    updatePadraoPreview();
+
+    var gerarBtn = document.getElementById('padrao-gerar');
+    gerarBtn.addEventListener('click', function(){
+      confirmTap(gerarBtn, function(){
+        var datas = computeDateRange(chosenEscopo, document.getElementById('padrao-data').value || hoje);
+        var resultado = gerarAcoesPadrao(datas);
+        if(resultado.duplasEncontradas===0){ showToast('Não achei nenhuma das duplas padrão na sua equipe (confira os nomes cadastrados).', 'erro'); return; }
+        aplicarAcoesEscala(resultado.acoes, function(){ closeSheet(); renderEscala(); });
+      }, 'Toque de novo para confirmar');
+    });
+
     document.getElementById('ia-enviar').onclick = function(){
       var texto = document.getElementById('ia-texto').value.trim();
-      if(!texto && !fotoFile){ showToast('Escreva algo ou anexe uma foto.', 'erro'); return; }
-      if(!window.claude || !window.claude.use){ showToast('Assistente não disponível aqui.', 'erro'); return; }
-      document.getElementById('ia-msg').textContent = 'Pensando...';
-      document.getElementById('ia-resultado').innerHTML = '';
-      window.claude.use('sample').then(function(sample){
-        if(!sample){ document.getElementById('ia-msg').textContent = 'Assistente não disponível para você neste link.'; return; }
-        var hojeStr = isoDate(new Date());
-        var listaPessoas = pessoas.map(function(p){ return p.id + ' | ' + p.nome + ' | ' + p.funcao + ' | turno ' + p.turno; }).join('\n');
-        var prompt = 'Você transforma um pedido sobre escala de trabalho de farmácia em ações estruturadas.\n' +
-          'Hoje é ' + hojeStr + ' (' + DIAS[dayIndexOf(new Date())] + ').\n' +
-          'Equipe (id | nome | função | turno):\n' + listaPessoas + '\n\n' +
-          'Pedido do usuário (texto, e/ou foto de anotação anexada):\n' + (texto || '(ver foto anexada)') + '\n\n' +
-          'Responda SOMENTE um array JSON, sem texto fora dele, neste formato:\n' +
-          '[{"personId":"<id exato da lista acima>","date":"AAAA-MM-DD","status":"T|D|F|A","inicio":"HH:MM ou vazio","fim":"HH:MM ou vazio","nota":"curto ou vazio"}]\n' +
-          'status: T=Trabalha, D=Domingo estendido 10h, F=Folga, A=Falta. Resolva datas relativas a partir de hoje. Se não achar a pessoa na lista pelo nome, não inclua essa ação. Se não houver horário citado, deixe inicio/fim vazios.';
-        var opts = fotoFile ? { images:[fotoFile] } : {};
-        return sample.json(prompt, opts);
-      }).then(function(acoesBrutas){
-        if(acoesBrutas==null) return;
-        if(!Array.isArray(acoesBrutas)) throw new Error('formato inesperado');
-        var acoesValidas = acoesBrutas.filter(function(a){
-          return a && pessoaById(a.personId) && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && ['T','D','F','A'].indexOf(a.status)>=0;
-        });
-        document.getElementById('ia-msg').textContent = '';
-        if(acoesValidas.length===0){ document.getElementById('ia-msg').textContent = 'Não entendi nenhuma ação clara. Tenta reescrever ou mandar uma foto mais legível.'; return; }
-        renderAcoesPreview(acoesValidas);
-      }).catch(function(){
-        document.getElementById('ia-msg').textContent = 'Não consegui interpretar agora. Tenta de novo.';
-      });
+      if(!texto){ showToast('Escreva algo primeiro.', 'erro'); return; }
+      var r = interpretarTextoEscala(texto);
+      document.getElementById('ia-msg').textContent = r.naoEntendidas.length ? ('Não entendi: "' + r.naoEntendidas.join('"; "') + '"') : '';
+      if(r.acoes.length===0){ document.getElementById('ia-resultado').innerHTML = ''; return; }
+      renderAcoesPreview(r.acoes);
     };
   }
 
@@ -1539,12 +1688,24 @@
     renderByView(v);
   }
 
+  var seedingPessoas = false;
+  function seedPessoasPadrao(){
+    if(seedingPessoas || !dbRef) return;
+    seedingPessoas = true;
+    Promise.all(DEFAULT_PESSOAS.map(function(p){
+      return dbRef.collection("pessoas").add({ nome:p.nome, funcao:p.funcao, turno:p.turno, criadoEm:new Date().toISOString() });
+    })).catch(function(){}).then(function(){ seedingPessoas = false; });
+  }
+
   function initCapabilities(){
     if(!window.claude || !window.claude.use){ return; }
     window.claude.use("db").then(function(db){
       dbRef = db;
       if(!dbRef) return;
-      subscribe("pessoas", function(rows){ pessoas = rows; reRenderActive(); });
+      subscribe("pessoas", function(rows){
+        if(rows.length===0){ pessoas = DEFAULT_PESSOAS.slice(); reRenderActive(); seedPessoasPadrao(); }
+        else { pessoas = rows; reRenderActive(); }
+      });
       subscribe("escala", function(rows){
         escalaMap = {};
         rows.forEach(function(r){ escalaMap[r.personId+"|"+r.date] = { status:r.status, nota:r.nota, inicio:r.inicio, fim:r.fim, anexoId:r.anexoId, anexoUrl:r.anexoUrl, anexoTipo:r.anexoTipo }; });
@@ -1668,5 +1829,6 @@
   initCapabilities();
 })();
 </script>
+
 </body>
 </html>
